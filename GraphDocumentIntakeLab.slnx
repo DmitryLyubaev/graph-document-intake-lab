@@ -1,0 +1,6 @@
+<Solution>
+  <Project Path="src/GraphIntake/GraphIntake.csproj" />
+  <Project Path="src/GraphDouble/GraphDouble.csproj" />
+  <Project Path="src/IntakeCli/IntakeCli.csproj" />
+  <Project Path="tests/IntakeTests/IntakeTests.csproj" />
+</Solution>

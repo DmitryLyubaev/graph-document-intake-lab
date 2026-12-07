@@ -1,0 +1,25 @@
+name: Offline checks
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  acceptance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - name: Build demo
+        run: docker compose build graph
+      - name: Start local services
+        run: docker compose up -d --wait db graph
+      - name: Run xUnit checks
+        run: docker compose run --rm tests
+      - name: Run CLI walkthrough
+        run: docker compose run --rm cli demo
+      - name: Stop local services
+        if: always()
+        run: docker compose down -v

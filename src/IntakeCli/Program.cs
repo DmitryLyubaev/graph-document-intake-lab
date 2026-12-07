@@ -2,10 +2,11 @@ using GraphIntake;
 using Npgsql;
 
 const string productCode = "PX-1042";
-var validQuery = args is ["query", "--as", "reader" or "visitor", "--product", _];
+var useClaude = args is ["query", "--as", "reader" or "visitor", "--product", _, "--answer", "claude"];
+var validQuery = useClaude || args is ["query", "--as", "reader" or "visitor", "--product", _];
 if (args is not ["demo"] and not ["ingest"] && !validQuery)
 {
-    Console.Error.WriteLine("Usage: demo | ingest | query --as reader|visitor --product PX-1042");
+    Console.Error.WriteLine("Usage: demo | ingest | query --as reader|visitor --product PX-1042 [--answer claude]");
     return 2;
 }
 
@@ -28,9 +29,10 @@ try
     var store = new NoticeStore(database);
     await store.InitializeAsync(drive, cancellationToken);
 
+    var query = new PriceQuery(store, Console.Out);
     if (validQuery)
     {
-        await PrintQueryAsync(store, args[2], args[4], cancellationToken);
+        await query.WriteAsync(args[2], args[4], cancellationToken, useClaude ? TryClaudeAsync : null);
         return 0;
     }
 
@@ -48,8 +50,8 @@ try
     {
         Console.WriteLine("Replay");
         await PrintIntakeAsync(intake, cancellationToken);
-        await PrintQueryAsync(store, "reader", productCode, cancellationToken);
-        await PrintQueryAsync(store, "visitor", productCode, cancellationToken);
+        await query.WriteAsync("reader", productCode, cancellationToken);
+        await query.WriteAsync("visitor", productCode, cancellationToken);
     }
 }
 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -70,17 +72,17 @@ static async Task PrintIntakeAsync(IntakeRunner intake, CancellationToken cancel
         Console.WriteLine($"  {result.Status} | {result.Attachment} | {result.Detail}");
 }
 
-static async Task PrintQueryAsync(NoticeStore store, string user, string product, CancellationToken cancellationToken)
+static async Task<bool> TryClaudeAsync(PriceNotice evidence, CancellationToken cancellationToken)
 {
-    var entry = await store.FindVisibleAsync(user, product, cancellationToken);
-    Console.WriteLine($"Query | {user} | {product}");
-    if (entry is null)
-    {
-        Console.WriteLine("  No accessible notice.");
-        return;
-    }
+    var key = Environment.GetEnvironmentVariable("ANTHROPIC_API_KEY");
+    var model = Environment.GetEnvironmentVariable("ANTHROPIC_MODEL");
+    if (string.IsNullOrWhiteSpace(key) || key.Any(char.IsControl) || string.IsNullOrWhiteSpace(model))
+        return false;
 
-    var notice = entry.Notice;
-    Console.WriteLine(FormattableString.Invariant($"  A${notice.Amount:F2} effective {notice.EffectiveDate:yyyy-MM-dd}"));
-    Console.WriteLine($"  Source (page {notice.Page}) {entry.Source.AbsoluteUri}");
+    using var http = new HttpClient(new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false })
+    {
+        Timeout = TimeSpan.FromSeconds(10),
+        MaxResponseContentBufferSize = 64 * 1024,
+    };
+    return await new ClaudePriceClient(http, key, model).TryAnswerAsync(evidence, cancellationToken);
 }

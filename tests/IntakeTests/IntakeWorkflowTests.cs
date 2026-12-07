@@ -101,6 +101,53 @@ public sealed class IntakeWorkflowTests
         Assert.Equal(0L, await lab.CountNoticesAsync());
     }
 
+    [Fact]
+    public async Task ClaudeModeUsesOnlyAnAuthorizedFixtureAndKeepsTheOriginalCitation()
+    {
+        await using var lab = await Lab.StartAsync(UploadFault.None);
+        await lab.RunAsync();
+        var calls = 0;
+        Task<bool> ComposeAnswer(PriceNotice notice, CancellationToken cancellationToken)
+        {
+            calls++;
+            Assert.Equal(new PriceNotice("PX-1042", 12.40m, new DateOnly(2027, 1, 1), 1), notice);
+            return Task.FromResult(true);
+        }
+
+        var offline = await lab.RenderQueryAsync("reader", "PX-1042");
+        Assert.Contains("A$12.40 effective 2027-01-01", offline);
+        Assert.DoesNotContain("Claude", offline);
+
+        Assert.Contains("No accessible notice.", await lab.RenderQueryAsync("visitor", "PX-1042", ComposeAnswer));
+        Assert.Contains("No accessible notice.", await lab.RenderQueryAsync("reader", "PX-9999", ComposeAnswer));
+        Assert.Equal(0, calls);
+
+        var answer = await lab.RenderQueryAsync("reader", "PX-1042", ComposeAnswer);
+        Assert.Equal(1, calls);
+        Assert.Contains("Claude-assisted | PX-1042 is A$12.40 effective 2027-01-01.", answer);
+        var citation = Assert.IsType<FiledNotice>(await lab.QueryAsync("reader", "PX-1042"));
+        Assert.Contains($"Source (page 1) {citation.Source.AbsoluteUri}", answer);
+
+        var fallback = await lab.RenderQueryAsync("reader", "PX-1042", (_, _) => Task.FromResult(false));
+        Assert.Contains("Claude answer unavailable. Showing offline lookup.", fallback);
+        Assert.Contains($"Source (page 1) {citation.Source.AbsoluteUri}", fallback);
+    }
+
+    [Fact]
+    public async Task ClaudeModeKeepsOtherAuthorizedRecordsLocal()
+    {
+        await using var lab = await Lab.StartAsync(UploadFault.None);
+        await lab.RunAsync();
+        await lab.AddOtherNoticeAsync();
+
+        var rendered = await lab.RenderQueryAsync("reader", "PX-1042",
+            (_, _) => throw new InvalidOperationException("Only the known fixture can go to the model."));
+
+        Assert.Contains("Claude mode is available for the bundled fixture only.", rendered);
+        Assert.Contains("A$12.40 effective 2027-01-01", rendered);
+        Assert.Contains("http://127.0.0.1:8087/documents/other.pdf#page=1", rendered);
+    }
+
     private sealed class Lab : IAsyncDisposable
     {
         private readonly NpgsqlDataSource _database;
@@ -165,6 +212,20 @@ public sealed class IntakeWorkflowTests
 
         public Task<FiledNotice?> QueryAsync(string user, string code) =>
             _store.FindVisibleAsync(user, code, CancellationToken.None);
+
+        public async Task<string> RenderQueryAsync(string user, string code,
+            Func<PriceNotice, CancellationToken, Task<bool>>? answer = null)
+        {
+            using var output = new StringWriter();
+            await new PriceQuery(_store, output).WriteAsync(user, code, CancellationToken.None, answer);
+            return output.ToString();
+        }
+
+        public Task AddOtherNoticeAsync() =>
+            _store.SaveAsync(new FiledNotice(
+                new string('0', 64), new PriceNotice("PX-1042", 12.40m, new DateOnly(2027, 1, 1), 1),
+                GraphFixture.Drive, "other-fixture", new Uri("http://127.0.0.1:8087/documents/other.pdf#page=1")),
+                CancellationToken.None);
 
         public async Task<long> CountNoticesAsync()
         {

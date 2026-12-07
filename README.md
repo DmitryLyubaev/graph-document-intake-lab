@@ -40,6 +40,20 @@ Compose persists the document and index across CLI runs. To see first-run recove
 - The attachment's SHA-256 digest supplies the destination filename and PostgreSQL primary key. The upload requests create-only behavior so a competing write cannot be silently replaced. After an upload timeout, the CLI checks the destination before retrying. If a file exists, it verifies the bytes before indexing its source URL.
 - The lookup joins the indexed notices to synthetic library grants before returning a result. The `--as` flag selects a fixture identity. The PDF viewer is loopback-only and models citation navigation. Tenant authentication and SharePoint access checks belong to a future live smoke test.
 
+## Optional Claude answer
+
+The offline lookup is the default. The `--answer claude` flag requests a one-sentence answer only for a caller with access to the bundled synthetic notice. An authorized result for that exact fixture supplies five fields to the Claude Messages API. The product code, currency, amount, effective date and request-local evidence ID are sent as JSON. The PDF, source URL and caller identity stay in the lab.
+
+The CLI checks the returned ID and facts against the PostgreSQL result before rendering the answer and its original page link. An unavailable service, missing configuration or invalid answer falls back to the offline result. A caller with no accessible notice triggers zero model requests.
+
+To opt in to a live request later, set `ANTHROPIC_API_KEY` in the host environment and set `ANTHROPIC_MODEL` to a model that supports structured outputs. Run the normal walkthrough to seed the fixture, then pass those environment variables into the one-off Compose container.
+
+```sh
+docker compose run --rm -e ANTHROPIC_API_KEY -e ANTHROPIC_MODEL cli query --as reader --product PX-1042 --answer claude
+```
+
+The GitHub Actions suite uses scripted Claude responses and no API key. Live Claude and Microsoft 365 tests are deferred.
+
 ## Acceptance coverage
 
 | Check | Evidence from the local test suite |

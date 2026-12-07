@@ -20,6 +20,12 @@ jobs:
         run: docker compose run --rm tests
       - name: Run CLI walkthrough
         run: docker compose run --rm cli demo
+      - name: Check Claude opt-in fallback without credentials
+        run: |
+          output=$(docker compose run --rm -e ANTHROPIC_API_KEY= -e ANTHROPIC_MODEL= cli query --as reader --product PX-1042 --answer claude)
+          printf '%s\n' "$output" | grep -F 'Claude answer unavailable. Showing offline lookup.'
+          printf '%s\n' "$output" | grep -F 'A$12.40 effective 2027-01-01'
+          printf '%s\n' "$output" | grep -F '#page=1'
       - name: Stop local services
         if: always()
         run: docker compose down -v
